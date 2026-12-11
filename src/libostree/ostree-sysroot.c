@@ -734,20 +734,25 @@ read_current_bootversion (OstreeSysroot *self, int *out_bootversion, GCancellabl
   if (!glnx_fstatat_allow_noent (self->sysroot_fd, "boot/loader", &stbuf, AT_SYMLINK_NOFOLLOW,
                                  error))
     return FALSE;
-  if (errno == ENOENT)
+  gboolean have_loader = (errno != ENOENT);
+  if (!have_loader || !S_ISLNK (stbuf.st_mode))
     {
-      /* Don't share the error because we want error handling to be the same as before we
-       * added fake symlinks */
-      g_debug ("Didn't find $sysroot/boot/loader symlink; trying fake symlink");
+      /* Don't share the error because we want error handling to be the same as
+       * before we added fake symlinks. On FAT /boot (EOS PAYG), boot/loader may
+       * be a real directory (or absent), with the "symlink" kept in
+       * boot/loader.sln. */
+      g_debug ("No $sysroot/boot/loader symlink; trying fake symlink");
       target = glnx_file_get_contents_utf8_at (self->sysroot_fd, "boot/loader.sln", NULL,
                                                cancellable, NULL);
       if (!target)
-        goto not_found;
+        {
+          if (have_loader)
+            return glnx_throw (error, "Not a symbolic link: boot/loader");
+          goto not_found;
+        }
     }
   else
     {
-      if (!S_ISLNK (stbuf.st_mode))
-        return glnx_throw (error, "Not a symbolic link: boot/loader");
       target = glnx_readlinkat_malloc (self->sysroot_fd, "boot/loader", cancellable, error);
       if (!target)
         return FALSE;
